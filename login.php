@@ -6,7 +6,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $st = db()->prepare('SELECT * FROM users WHERE email = ?');
     $st->execute([trim($_POST['email'] ?? '')]);
     $u = $st->fetch();
-    if ($u && password_verify($_POST['password'] ?? '', $u['password'])) {
+    $input = (string)($_POST['password'] ?? '');
+    $ok = false;
+    if ($u && $input !== '') {
+        $stored = (string)$u['password'];
+        if (password_get_info($stored)['algo'] !== null) {          // đã mã hóa bằng password_hash (đăng ký qua web)
+            $ok = password_verify($input, $stored);
+        } elseif (preg_match('/^[a-f0-9]{32}$/i', $stored)) {       // mật khẩu MD5 nhập tay trong phpMyAdmin
+            $ok = hash_equals(strtolower($stored), md5($input));
+        } else {                                                    // mật khẩu chữ thường nhập tay trong phpMyAdmin
+            $ok = hash_equals($stored, $input);
+        }
+        // Nếu mật khẩu đang lưu dạng yếu (chữ thường/MD5) thì đổi sang password_hash ngay sau khi đăng nhập đúng
+        if ($ok && (password_get_info($stored)['algo'] === null || password_needs_rehash($stored, PASSWORD_DEFAULT))) {
+            db()->prepare('UPDATE users SET password = ? WHERE id = ?')->execute([password_hash($input, PASSWORD_DEFAULT), $u['id']]);
+        }
+    }
+    if ($ok) {
         session_regenerate_id(true);
         unset($u['password']);
         $_SESSION['user'] = $u;
